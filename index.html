@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>清风 AI文案生成器</title>
+<style>
+body {
+  margin: 0;
+  font-family: "Helvetica Neue", sans-serif;
+  background: linear-gradient(135deg, #0b0f1e, #00112a);
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-bottom: 50px;
+}
+header {
+  padding: 20px;
+  font-size: 1.8em;
+  color: #00f;
+  font-weight: bold;
+}
+.container {
+  width: 90%;
+  max-width: 500px;
+  margin-top: 20px;
+  display: flex;
+  flex-direction: column;
+}
+textarea {
+  width: 100%;
+  height: 100px;
+  margin: 10px 0;
+  border-radius: 5px;
+  padding: 10px;
+  border: none;
+  resize: none;
+  font-size: 1em;
+}
+button {
+  padding: 12px 20px;
+  background: #00f;
+  color: #fff;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  margin-top: 10px;
+  font-size: 1em;
+}
+#output {
+  width: 100%;
+  background: #111;
+  padding: 10px;
+  border-radius: 5px;
+  min-height: 60px;
+  margin-top: 10px;
+  white-space: pre-wrap;
+}
+#payBtn {
+  display: none;
+  background: linear-gradient(90deg, #00f, #00f8ff);
+  font-weight: bold;
+}
+#history {
+  margin-top: 20px;
+  background: #111;
+  border-radius: 5px;
+  padding: 10px;
+  max-height: 200px;
+  overflow-y: auto;
+}
+#loginForm {
+  display: flex;
+  flex-direction: column;
+  margin-top: 20px;
+}
+input {
+  padding: 10px;
+  margin: 5px 0;
+  border-radius: 5px;
+  border: none;
+  font-size: 1em;
+}
+</style>
+</head>
+<body>
+<header>清风 AI文案生成器</header>
+<div class="container">
+
+<div id="loginForm">
+  <input id="email" type="email" placeholder="邮箱">
+  <input id="password" type="password" placeholder="密码">
+  <button onclick="register()">注册 / 登录</button>
+</div>
+
+<p>免费试用3次，生成爆款文案</p>
+<textarea id="prompt" placeholder="输入文案主题，比如：减肥逆袭"></textarea>
+<button onclick="generate()">生成文案</button>
+<div id="output"></div>
+<button id="payBtn" onclick="goPay()">开通会员解锁无限生成</button>
+
+<h3>使用历史</h3>
+<div id="history"></div>
+
+</div>
+
+<!-- Firebase JS -->
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-app.js";
+import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-auth.js";
+import { getFirestore, doc, getDoc, setDoc, updateDoc, arrayUnion } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore.js";
+
+// ===== Firebase 配置 =====
+const firebaseConfig = {
+  apiKey: "你的API_KEY",
+  authDomain: "你的项目.firebaseapp.com",
+  projectId: "你的项目ID",
+  storageBucket: "你的项目.appspot.com",
+  messagingSenderId: "你的ID",
+  appId: "你的AppID"
+};
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+let currentUser = null;
+let credits = 0;
+
+// 登录状态监听
+onAuthStateChanged(auth, async user => {
+  if(user){
+    currentUser = user;
+    const userDoc = await getDoc(doc(db, "users", user.uid));
+    if(!userDoc.exists()){
+      await setDoc(doc(db, "users", user.uid), { credits:3, email:user.email, history:[] });
+      credits = 3;
+    } else {
+      credits = userDoc.data().credits || 3;
+      updateHistory(userDoc.data().history || []);
+    }
+  }
+});
+
+function register(){
+  const email = document.getElementById("email").value;
+  const password = document.getElementById("password").value;
+  if(!email || !password){ alert("请输入邮箱和密码"); return; }
+  
+  createUserWithEmailAndPassword(auth, email, password)
+    .then(userCredential => { currentUser = userCredential.user; credits = 3; alert("注册成功，免费3次"); })
+    .catch(error => {
+      // 登录尝试
+      signInWithEmailAndPassword(auth, email, password)
+        .then(userCredential => { currentUser = userCredential.user; alert("登录成功"); })
+        .catch(e => alert("登录失败："+e.message));
+    });
+}
+
+// 生成AI文案
+async function generate(){
+  if(!currentUser){ alert("请先注册/登录"); return; }
+  if(credits <=0){
+    document.getElementById("payBtn").style.display = "block";
+    document.getElementById("output").innerText = "次数已用完，请开通会员";
+    return;
+  }
+
+  const prompt = document.getElementById("prompt").value;
+  if(!prompt){ alert("请输入主题"); return; }
+
+  document.getElementById("output").innerText = "AI生成中...";
+
+  try{
+    const res = await fetch("https://api.openai.com/v1/completions", {
+      method:"POST",
+      headers:{
+        "Content-Type":"application/json",
+        "Authorization":"Bearer 你的OPENAI_KEY"
+      },
+      body: JSON.stringify({
+        model:"text-davinci-003",
+        prompt: prompt,
+        max_tokens: 200
+      })
+    });
+    const data = await res.json();
+    const output = data.choices[0].text;
+    document.getElementById("output").innerText = output;
+
+    // 扣次数
+    credits--;
+    await updateDoc(doc(db,"users",currentUser.uid), { credits: credits, history: arrayUnion({date:new Date(),prompt,output}) });
+    
+    // 更新历史
+    updateHistory([{date:new Date(), prompt, output}]);
+  }catch(e){
+    document.getElementById("output").innerText = "生成失败："+e.message;
+  }
+}
+
+// 更新历史记录显示
+function updateHistory(newItems){
+  const histDiv = document.getElementById("history");
+  newItems.forEach(item=>{
+    const div = document.createElement("div");
+    div.style.borderBottom="1px solid #333";
+    div.style.padding="5px 0";
+    div.innerHTML = `<b>${item.prompt}</b><br>${item.output}`;
+    histDiv.prepend(div);
+  });
+}
+
+// 付费按钮
+function goPay(){
+  // Stripe Checkout 链接
+  window.open("你的Stripe Checkout链接", "_blank");
+}
+</script>
+</body>
+</html>
